@@ -1,0 +1,1 @@
+{"name":"partcheck-eda","private":true,"scripts":{"build":"node build.cjs","test":"node --test tests/review.test.cjs","ai":"node --env-file-if-exists=.env ai-service.cjs"},"devDependencies":{"esbuild":"0.28.2","jszip":"3.10.1"}}

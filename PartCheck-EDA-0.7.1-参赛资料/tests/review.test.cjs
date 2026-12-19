@@ -1,0 +1,34 @@
+const {assess,equal,compare,keyword}=require('../src/review');
+const test=require('node:test'),a=require('node:assert/strict');
+const src={mpn:'ME6211C33M5G-N',pkg:'SOT-23-5',sku:'C82942',pins:[['1','VIN','5V'],['2','GND','GND']],props:{'Output Voltage':'3.3V'}};
+const other={...src,mpn:'TEST',sku:'C123',pins:[...src.pins].reverse()};
+const check=d=>assess(src,{...other,...d});
+test('family',()=>a.equal(keyword(src.mpn),'ME6211'));
+test('pin order',()=>a.equal(check({}).group,0));
+test('polarity',()=>a.deepEqual(check({pins:[['2','VIN'],['1','GND']]}).conflicts,['1','2']));
+test('no symbol',()=>a.equal(check({partial:true,pins:[]}).group,1));
+test('missing rail',()=>a.equal(check({props:{}}).group,1));
+test('weak package match',()=>a.equal(check({pkg:'SOT23-5'}).group,1));
+test('wrong voltage',()=>a.equal(check({props:{'Output Voltage':'1.5V'}}).group,2));
+test('same part',()=>a.equal(check(src).group,3));
+test('units',()=>{a.ok(equal('500mA','0.5A','A'));a.ok(equal('100nF','0.1µF','F'));a.ok(!equal('1mΩ','1MΩ','Ω'));a.ok(!equal('3V','3A','V'))});
+test('rank',()=>a.deepEqual([src,{pkg:'other'},{props:{}},{}].map(d=>({review:check(d)})).sort(compare).map(x=>x.review.group),[0,1,2,3]));
+const {attributes,kind,mismatch}=require('../src/review');
+const rp={ref:'RP2',mpn:'YC164-JR-1310KL',pkg:'0603x4',pins:Array.from({length:8},(_,i)=>[String(i+1),String(i+1)]),props:{Value:'LQ_RP4',Description:'电阻器数:4;阻值:10kΩ;精度:±5%;单个元件功率:63mW;'}};
+const cap={ref:'C17',mpn:'AC0603KRX7R7BB104',pkg:'0603',pins:rp.pins.slice(0,2),props:{Value:'100nF','Voltage Rating':'16V',Tolerance:'±10%'}};
+test('recover resistance from description',()=>a.equal(attributes(rp).Resistance,'10kΩ'));
+test('read voltage alias',()=>a.equal(attributes(cap)['Voltage Rated'],'16V'));
+test('read capacitance from Value',()=>a.equal(attributes(cap).Capacitance,'100nF'));
+test('RP2 and C17 separated',()=>{a.ok(mismatch(rp,cap));a.equal(assess(rp,cap).conflicts.length,6);a.equal(assess(rp,cap).blocked,true)});
+test('library array without reference',()=>a.equal(kind({...rp,ref:null}),'排阻'));
+test('array topology must be checked',()=>a.ok(assess(rp,{...rp,mpn:'TEST'}).unknown.some(x=>x.includes('内部连接'))));
+test('procurement independent',()=>{const r=assess(cap,{...cap,mpn:'TEST'});a.equal(r.group,0);a.ok(r.supply.length)});
+test('insufficient rating',()=>a.equal(assess(cap,{...cap,mpn:'TEST',props:{...cap.props,'Voltage Rating':'6V'}}).group,2));
+const array={...rp,props:{...rp.props,'Circuit Type':'独立'},pairs:'1-8,2-7,3-6,4-5'};
+const reviewPairs=pairs=>assess(array,{...array,mpn:'TEST',pairs});
+test('RKM units',()=>{for(const [x,y] of [['4K7','4700Ω'],['R22','220mΩ'],['1M','1000kΩ']])a.ok(equal(x,y,'Ω'));a.ok(!equal('1m','1M','Ω'))});
+test('unordered pairs',()=>a.equal(reviewPairs('5-4，3-6 7-2 8-1').group,0));
+test('same package rewired',()=>{const r=reviewPairs('1-7,2-8,3-6,4-5');a.equal(r.group,2);a.deepEqual(r.conflicts.sort(),['1','2','7','8'])});
+for(const pairs of ['', '1-8,8-1,3-6,4-5','1-8,2-7','1-9,2-7,3-6,4-5','1-8,1-7,3-6,4-5']){
+ test('reject incomplete topology '+pairs,()=>{const r=reviewPairs(pairs);a.ok(r.topology.right.reason);a.equal(r.group,1)});
+}
